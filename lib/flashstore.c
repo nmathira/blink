@@ -1,5 +1,5 @@
 #include "flashstore.h"
-#include "kvstore.h"   // pico-kvstore header
+// #include "kvstore.h"   // pico-kvstore header
 #include <string.h>
 #include <stdio.h>
 

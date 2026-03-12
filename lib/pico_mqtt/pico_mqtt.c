@@ -184,13 +184,3 @@ void mqtt_poll(void) {
 
 bool mqtt_is_connected(void) { return connected; }
 
-void on_message(const char *topic, const char *payload) {
-  printf("Received [%s]: %s\n", topic, payload);
-
-  // React to specific topics
-  if (strcmp(topic, "pico/command") == 0) {
-    if (strcmp(payload, "ping") == 0) {
-      mqtt_send("pico/response", "pong");
-    }
-  }
-}

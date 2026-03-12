@@ -11,12 +11,48 @@
 #define BAUD_RATE 9600
 #define MFRC_RST_PIN 22
 #define MFRC_CS_PIN 17
-
 #define DEBOUNCE_DELAY_MS 2000
 
+// --- Debounce state ---
 static uint8_t last_uid[10] = {0};
 static uint8_t last_uid_size = 0;
 static absolute_time_t last_read_time;
+
+// --- Registration state ---
+static volatile bool registered = false;
+
+// --- Globals accessible by callbacks ---
+static printer_t printer;
+static char last_uid_str[9] = {0};
+
+void on_command(const char *topic, const char *payload) {
+    printf("Received [%s]: %s\n", topic, payload);
+
+    if (strcmp(topic, "event/register_response") == 0) {
+        registered = true;
+        printf("Registered!\n");
+
+    } else if (strcmp(topic, "pico/command") == 0) {
+        if (strcmp(payload, "ping") == 0) {
+            mqtt_send("pico/response", "pong");
+        }
+
+    } else if (strcmp(topic, "event/tapResponse") == 0) {
+        char *sep = strchr(payload, '|');
+        if (sep != NULL) {
+            char result[32];
+            strncpy(result, sep + 1, sizeof(result) - 1);
+            result[sizeof(result) - 1] = '\0';
+            printf("Code: %s\n", result);
+
+            char print_msg[64];
+            snprintf(print_msg, sizeof(print_msg), "Hey there, %s,\r\n", result);
+            printer_print(&printer, print_msg, 3);
+        } else {
+            printf("No delimiter found in tapResponse payload\n");
+        }
+    }
+}
 
 bool is_same_uid(Uid *uid) {
     if (uid->size != last_uid_size) return false;
@@ -35,129 +71,102 @@ void update_last_uid(Uid *uid) {
 }
 
 int main() {
-  stdio_init_all();
-  printf("USB serial initialized\n");
+    stdio_init_all();
+    printf("USB serial initialized\n");
 
+    // --- MQTT setup ---
+    if (!mqtt_setup(WIFI_SSID, WIFI_PASSWORD, MQTT_BROKER_IP, MQTT_CLIENT_ID)) {
+        printf("Setup failed!\n");
+        return 1;
+    }
 
-  if (!mqtt_setup(WIFI_SSID, WIFI_PASSWORD, MQTT_BROKER_IP, MQTT_CLIENT_ID)) {
-    printf("Setup failed!\n");
-    return 1;
-  }
+    mqtt_topic_subscribe("event/register_response", on_command);
+    mqtt_topic_subscribe("event/tapResponse", on_command);
+    mqtt_topic_subscribe("pico/command", on_command);
 
-  mqtt_topic_subscribe("pico/command", on_message);
+    // Poll briefly to let subscriptions confirm before sending register
+    absolute_time_t sub_wait = make_timeout_time_ms(500);
+    while (absolute_time_diff_us(get_absolute_time(), sub_wait) > 0) {
+        mqtt_poll();
+        sleep_ms(10);
+    }
 
-  gpio_init(MFRC_RST_PIN);
-  gpio_set_dir(MFRC_RST_PIN, GPIO_OUT);
+    // --- Registration loop ---
+    printf("Registering with UID: %s\n", DEVICE_UID);
+    mqtt_send("event/register", DEVICE_UID);
+    absolute_time_t register_timeout = make_timeout_time_ms(3000);
 
-  gpio_put(MFRC_RST_PIN, 0);
-  sleep_ms(10);
-  gpio_put(MFRC_RST_PIN, 1);
-  sleep_ms(10);
+    while (!registered) {
+        mqtt_poll();
+        if (absolute_time_diff_us(get_absolute_time(), register_timeout) <= 0) {
+            printf("Retrying registration...\n");
+            mqtt_send("event/register", DEVICE_UID);
+            register_timeout = make_timeout_time_ms(3000);
+        }
+        sleep_ms(500);
+    }
 
-  sleep_ms(5000);
-  printf("Hello!");
+    // --- Hardware init ---
+    gpio_init(MFRC_RST_PIN);
+    gpio_set_dir(MFRC_RST_PIN, GPIO_OUT);
+    gpio_put(MFRC_RST_PIN, 0);
+    sleep_ms(10);
+    gpio_put(MFRC_RST_PIN, 1);
+    sleep_ms(10);
 
-  MFRC522Ptr_t mfrc = MFRC522_Init();
-  PCD_Init(mfrc, spi0);
+    MFRC522Ptr_t mfrc = MFRC522_Init();
+    PCD_Init(mfrc, spi0);
 
-  printer_t printer = {.uart_id = UART_ID,
-                       .baud_rate = BAUD_RATE,
-                       .tx_pin = UART_TX_PIN,
-                       .rx_pin = UART_RX_PIN};
+    // Init printer into the global
+    printer = (printer_t){
+        .uart_id = UART_ID,
+        .baud_rate = BAUD_RATE,
+        .tx_pin = UART_TX_PIN,
+        .rx_pin = UART_RX_PIN
+    };
+    printer_init(&printer);
 
-  printer_init(&printer);
+    char intro_msg[64];
+    snprintf(intro_msg, sizeof(intro_msg), "Printer ready!!");
+    printer_print(&printer, intro_msg, 3);
 
-  char message[64];
-  snprintf(message, sizeof(message), "Printer ready to print!!");
+    printf("Ready. Waiting for cards...\n");
 
-  printer_print(&printer, message, 3);
+    // --- Main loop ---
+    while (true) {
+        mqtt_poll();
 
-  // char test_result = PCD_SelfTest(mfrc);
-  // printf("About to do self test");
+        if (!PICC_IsNewCardPresent(mfrc)) {
+            last_uid_size = 0;
+            sleep_ms(50);
+            continue;
+        }
 
-  // if (test_result == 0) {
-  //     printf("Self Test:  SUCCESS");
-  // } else {
-  //     printf("Self Test: FAILED");
-  // }
+        if (!PICC_ReadCardSerial(mfrc)) {
+            sleep_ms(50);
+            continue;
+        }
 
-  // PCD_Reset(mfrc);
-  // sleep_ms(50);
-  // PCD_Init(mfrc, spi0);
-  //
-  //
+        if (is_same_uid(&mfrc->uid)) {
+            int64_t elapsed = absolute_time_diff_us(last_read_time, get_absolute_time()) / 1000;
+            if (elapsed < DEBOUNCE_DELAY_MS) {
+                PICC_HaltA(mfrc);
+                sleep_ms(50);
+                continue;
+            }
+        }
 
-  int count = 0;
-  absolute_time_t next_send = make_timeout_time_ms(5000);
+        update_last_uid(&mfrc->uid);
 
-  while (true) {
-      mqtt_poll();
+        // Store UID string in global so callback can access it
+        mfrc522_uid_to_string(mfrc, last_uid_str);
+        printf("Card UID: %s\n", last_uid_str);
 
-      if (!PICC_IsNewCardPresent(mfrc)) {
-          // No card present - reset last UID so the same card
-          // can trigger again after it's been removed
-          last_uid_size = 0;
-          sleep_ms(50);
-          continue;
-      }
+        bool ok = mqtt_send("event/tapIn", last_uid_str);
+        printf("tapIn sent: %d\n", ok);
 
-      if (!PICC_ReadCardSerial(mfrc)) {
-          sleep_ms(50);
-          continue;
-      }
-
-      // Check debounce: ignore same card within DEBOUNCE_DELAY_MS
-      if (is_same_uid(&mfrc->uid)) {
-          int64_t elapsed = absolute_time_diff_us(last_read_time, get_absolute_time()) / 1000;
-          if (elapsed < DEBOUNCE_DELAY_MS) {
-              PICC_HaltA(mfrc);
-              sleep_ms(50);
-              continue;
-          }
-      }
-
-      update_last_uid(&mfrc->uid);
-
-
-      printf("Uid is: ");
-      for (int i = 0; i < 4; i++) {
-        printf("%x ", mfrc->uid.uidByte[i]);
-      }
-      printf("\n\r");
-
-      char uid_str[9];
-      mfrc522_uid_to_string(mfrc, uid_str);
-      printf("Card UID: %s\n", uid_str);
-
-      char buf[9];
-      random_string(buf, 8);
-      printf("%s\n", buf);
-
-      char message[64];
-      snprintf(message, sizeof(message), "Hey there, %s,\r\n",
-               uid_str);
-
-      printer_print(&printer, message, 3);
-      bool r1 = mqtt_send("pico/tapIn",uid_str);
-
-
-      // YOUR CARD LOGIC HERE
-      printf("Card detected!\n");
-      PICC_DumpDetailsToSerial(&mfrc->uid);
-
-      PICC_HaltA(mfrc);
-      PCD_StopCrypto1(mfrc);
-      sleep_ms(50);
-  }
+        PICC_HaltA(mfrc);
+        PCD_StopCrypto1(mfrc);
+        sleep_ms(50);
+    }
 }
-
-// // void write_to_printer(const char* message, int feedLines);
-
-// // void write_to_printer(const char* message, int feedLines) {
-// //     const uint8_t feed_cmd[] = {0x1B, 0x64,
-// static_cast<uint8_t>(feedLines)};
-// //     uart_write_blocking(UART_ID, (const uint8_t*)message,
-// strlen(message));
-// //     uart_write_blocking(UART_ID, feed_cmd, sizeof(feed_cmd));
-// //     sleep_ms(2500);
-// // }

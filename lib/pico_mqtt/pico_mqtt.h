@@ -13,6 +13,6 @@ bool mqtt_send(const char *topic, const char *payload);
 bool mqtt_send_event(const char *key, const char *value);
 void mqtt_poll(void); // call this every 1ms in main loop
 bool mqtt_is_connected(void);
-void on_message(const char *topic, const char *payload);
+// void on_command(const char *topic, const char *payload);
 
 #endif

@@ -17,4 +17,6 @@ void printer_init(printer_t *printer);
 // Print a string and feed a number of lines
 void printer_print(printer_t *printer, const char *message, int feed_lines);
 
+void change_to_black(printer_t *printer);
+void change_to_red(printer_t *printer);
 #endif // PRINTER_H

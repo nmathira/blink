@@ -184,3 +184,11 @@ void mqtt_poll(void) {
 
 bool mqtt_is_connected(void) { return connected; }
 
+void mqtt_reconnect(void) {
+    printf("[mqtt] Reconnecting to broker...\n");
+    if (client) {
+        mqtt_client_free(client);
+        client = NULL;
+    }
+    broker_connect();
+}

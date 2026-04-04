@@ -23,3 +23,15 @@ void printer_print(printer_t *printer, const char *message, int feed_lines) {
   const uint8_t feed_cmd[] = {0x1B, 0x64, (uint8_t)feed_lines};
   uart_write_blocking(printer->uart_id, feed_cmd, sizeof(feed_cmd));
 }
+
+void change_to_red(printer_t *printer) {
+// Red
+  uint8_t red[] = {0x1b, 0x72, 0x01};
+  uart_write_blocking(printer->uart_id, red, sizeof(red));
+}
+
+void change_to_black(printer_t *printer) {
+// Red
+  uint8_t black[] = {0x1b, 0x72, 0x00};
+  uart_write_blocking(printer->uart_id, black, sizeof(black));
+}

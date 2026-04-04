@@ -18,3 +18,36 @@ void random_string(char *buf, size_t length) {
   }
   buf[length] = '\0'; // null-terminate the string
 }
+
+
+bool parse_tap_response(const char *payload, TapResponse *out) {
+    // Work on a copy since strtok modifies the string
+    char buf[256];
+    strncpy(buf, payload, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+
+    char *fields[6];
+    int count = 0;
+
+    char *token = strtok(buf, "|");
+    while (token != NULL && count < 6) {
+        // Trim leading space
+        while (*token == ' ') token++;
+        fields[count++] = token;
+        token = strtok(NULL, "|");
+    }
+
+    if (count < 6) {
+        printf("[parse] Expected 6 fields, got %d\n", count);
+        return false;
+    }
+
+    strncpy(out->pico_id,        fields[0], sizeof(out->pico_id) - 1);
+    strncpy(out->user_id,        fields[1], sizeof(out->user_id) - 1);
+    strncpy(out->name,           fields[2], sizeof(out->name) - 1);
+    strncpy(out->points,         fields[3], sizeof(out->points) - 1);
+    strncpy(out->streak_score,   fields[4], sizeof(out->streak_score) - 1);
+    strncpy(out->special_message,fields[5], sizeof(out->special_message) - 1);
+
+    return true;
+}

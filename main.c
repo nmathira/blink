@@ -4,6 +4,7 @@
 #include "lib/pico_mqtt/pico_mqtt.h"
 #include "lib/printer.h"
 #include "lib/utils.h"
+#include "pico/cyw43_arch.h"
 
 #define UART_ID uart1
 #define UART_TX_PIN 4
@@ -12,7 +13,6 @@
 #define MFRC_RST_PIN 22
 #define MFRC_CS_PIN 17
 #define DEBOUNCE_DELAY_MS 2000
-
 // --- Debounce state ---
 static uint8_t last_uid[10] = {0};
 static uint8_t last_uid_size = 0;
@@ -23,6 +23,7 @@ static volatile bool registered = false;
 
 static printer_t printer;
 static char last_uid_str[9] = {0};
+
 
 void on_command(const char *topic, const char *payload) {
   printf("Received [%s]: %s\n", topic, payload);
@@ -53,45 +54,45 @@ void on_command(const char *topic, const char *payload) {
       printer_print(&printer, print_msg, 1);
       sleep_ms(50);
 
-      change_to_black(&printer);
-      snprintf(print_msg, sizeof(print_msg), "You currently have: ");
-      printer_print(&printer, print_msg, 1);
-      sleep_ms(50);
+      // change_to_black(&printer);
+      // snprintf(print_msg, sizeof(print_msg), "You currently have: ");
+      // printer_print(&printer, print_msg, 1);
+      // sleep_ms(50);
 
-      change_to_red(&printer);
-      snprintf(print_msg, sizeof(print_msg), "%s", resp.points);
-      printer_print(&printer, print_msg, 1);
-      sleep_ms(50);
-
-      change_to_black(&printer);
-      snprintf(print_msg, sizeof(print_msg), "M5 Points\r\n", resp.points);
-      printer_print(&printer, print_msg, 2);
-      sleep_ms(50);
-
-      change_to_black(&printer);
-      snprintf(print_msg, sizeof(print_msg), "You have a streak of ");
-      printer_print(&printer, print_msg, 1);
-      sleep_ms(50);
-
-      change_to_red(&printer);
-      snprintf(print_msg, sizeof(print_msg), "%s", resp.streak_score);
-      printer_print(&printer, print_msg, 1);
-      sleep_ms(50);
-
-      change_to_black(&printer);
-      snprintf(print_msg, sizeof(print_msg), "Days.");
-      printer_print(&printer, print_msg, 2);
-      sleep_ms(50);
+      // change_to_red(&printer);
+      // snprintf(print_msg, sizeof(print_msg), "%s", resp.points);
+      // printer_print(&printer, print_msg, 1);
+      // sleep_ms(50);
 
       // change_to_black(&printer);
-      snprintf(print_msg, sizeof(print_msg), "See you next time!");
-      printer_print(&printer, print_msg, 1);
-      sleep_ms(25);
+      // snprintf(print_msg, sizeof(print_msg), "M5 Points\r\n", resp.points);
+      // printer_print(&printer, print_msg, 2);
+      // sleep_ms(50);
+
+      // change_to_black(&printer);
+      // snprintf(print_msg, sizeof(print_msg), "You have a streak of ");
+      // printer_print(&printer, print_msg, 1);
+      // sleep_ms(50);
+
+      // change_to_red(&printer);
+      // snprintf(print_msg, sizeof(print_msg), "%s", resp.streak_score);
+      // printer_print(&printer, print_msg, 1);
+      // sleep_ms(50);
+
+      // change_to_black(&printer);
+      // snprintf(print_msg, sizeof(print_msg), "Days.");
+      // printer_print(&printer, print_msg, 2);
+      // sleep_ms(50);
+
+      // // change_to_black(&printer);
+      // snprintf(print_msg, sizeof(print_msg), "See you next time!");
+      // printer_print(&printer, print_msg, 1);
+      // sleep_ms(25);
 
       // change_to_black(&printer);
       snprintf(print_msg, sizeof(print_msg), "-----------------------");
       printer_print(&printer, print_msg, 9);
-      // sleep_ms(50);
+      sleep_ms(50);
     }
 
     // char *sep = strchr(payload, '|');
@@ -196,16 +197,24 @@ int main() {
 
     if (!mqtt_is_connected()) {
       sleep_ms(2000);
+      int link_status = cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA);
+      if (link_status != CYW43_LINK_JOIN) {
+          printf("[mqtt] WiFi lost, reconnecting...\n");
+          cyw43_arch_wifi_connect_timeout_ms(WIFI_SSID, WIFI_PASSWORD,
+              CYW43_AUTH_WPA2_AES_PSK, 30000);
+      }
+
       mqtt_reconnect();
       // Resubscribe after reconnect
       mqtt_topic_subscribe("event/register_response", on_command);
       mqtt_topic_subscribe("event/tapResponse", on_command);
       mqtt_topic_subscribe("pico/command", on_command);
+      mqtt_topic_subscribe("time_data", on_command);
       continue;
     }
 
     if (!PICC_IsNewCardPresent(mfrc)) {
-      last_uid_size = 0;
+      // last_uid_size = 0;
       sleep_ms(50);
       continue;
     }

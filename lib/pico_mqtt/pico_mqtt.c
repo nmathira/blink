@@ -8,7 +8,7 @@
 #include <string.h>
 
 static mqtt_client_t *client;
-static bool connected = false;
+static volatile bool connected = false;
 static char broker_ip_str[32];
 static char client_id_str[32];
 
@@ -186,7 +186,9 @@ bool mqtt_is_connected(void) { return connected; }
 
 void mqtt_reconnect(void) {
     printf("[mqtt] Reconnecting to broker...\n");
+    connected = false;
     if (client) {
+        mqtt_disconnect(client);      // ← cleanly close TCP first
         mqtt_client_free(client);
         client = NULL;
     }
